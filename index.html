@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>LGS Sonuç Sorgulama</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f0f0f0;
+            text-align: center;
+            padding: 50px;
+        }
+        .container {
+            background-color: white;
+            padding: 30px;
+            border-radius: 10px;
+            width: 300px;
+            margin: auto;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        input, button {
+            padding: 10px;
+            margin-top: 10px;
+            width: 90%;
+        }
+        .result {
+            margin-top: 20px;
+            font-weight: bold;
+            color: green;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>LGS Sonuç Sorgulama</h2>
+        <input type="text" id="ad" placeholder="Adınızı girin">
+        <button onclick="sonucSorgula()">Sonucu Göster</button>
+        <div class="result" id="sonuc"></div>
+    </div>
+
+    <script>
+        function sonucSorgula() {
+            const ad = document.getElementById("ad").value.trim().toLowerCase();
+            const sonuc = document.getElementById("sonuc");
+
+            // Örnek veriler
+            const veriler = {
+                "yusuf": { puan: 480, okul: "Fen Lisesi" },
+                "ahmet": { puan: 450, okul: "Anadolu Lisesi" },
+                "ayşe": { puan: 420, okul: "Anadolu Lisesi" }
+            };
+
+            if (veriler[ad]) {
+                sonuc.innerHTML = `Puan: ${veriler[ad].puan} <br> Yerleştiği Okul: ${veriler[ad].okul}`;
+            } else {
+                sonuc.innerHTML = "Kayıt bulunamadı!";
+            }
+        }
+    </script>
+</body>
+</html>
