@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Mini Brawl-Like (Demo) — Yusuf</title>
+<style>
+  :root{
+    --bg:#0f1720;
+    --panel:#0b1220;
+    --accent:#ffcc00;
+    --muted:#9aa6b2;
+  }
+  html,body{height:100%; margin:0; font-family:Inter, Arial, sans-serif; background:var(--bg); color:#e6eef6}
+  .wrap{display:flex; gap:16px; padding:14px;}
+  canvas{background:linear-gradient(180deg,#071021 0%, #0d1b2b 100%); border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.6)}
+  .ui{width:300px; padding:12px; background:linear-gradient(180deg,var(--panel),#06101a); border-radius:10px; box-shadow:0 6px 20px rgba(0,0,0,.6)}
+  h1{font-size:18px;margin:0 0 8px 0;color:var(--accent)}
+  p.small{margin:6px 0;color:var(--muted);font-size:13px}
+  .stat{font-weight:700;font-size:20px;margin-top:10px}
+  button{margin-top:10px;padding:8px 10px;border-radius:8px;border:none;background:var(--accent);color:#081018;cursor:pointer;font-weight:700}
+  footer{margin-top:12px;color:var(--muted);font-size:12px}
+  @media(max-width:900px){ .wrap{flex-direction:column;align-items:center} .ui{width:100%} canvas{width:100%;height:60vh} }
+</style>
+</head>
+<body>
+  <div class="wrap" style="align-items:flex-start;">
+    <canvas id="game" width="900" height="600"></canvas>
+
+    <div class="ui">
+      <h1>Yusuf'un Mini Brawl-Like</h1>
+      <p class="small">Kontroller: <strong>W A S D</strong> / ok tuşları ile hareket, <strong>fare</strong> ile nişan, <strong>sol tık</strong> ateş.</p>
+      <div class="stat">Can: <span id="hp">100</span></div>
+      <div class="stat">Skor: <span id="score">0</span></div>
+      <button id="restart">Yeniden Başlat</button>
+      <footer>Basit prototip — daha fazla özellik istersen söyle, eklerim.</footer>
+    </div>
+  </div>
+
+<script>
+/* ---- Basit 2D top-down shooter demo ----
+   Tek dosya. Özelleştir: hızlar, spawn, görseller.
+*/
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+const W = canvas.width, H = canvas.height;
+let last = 0, dt = 0;
+
+const uiHP = document.getElementById('hp');
+const uiScore = document.getElementById('score');
+const restartBtn = document.getElementById('restart');
+
+let mouse = {x: W/2, y: H/2, down:false};
+
+canvas.addEventListener('mousemove', e=>{
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = (e.clientX - rect.left) * (canvas.width / rect.width);
+  mouse.y = (e.clientY - rect.top) * (canvas.height / rect.height);
+});
+canvas.addEventListener('mousedown', _=> mouse.down = true);
+canvas.addEventListener('mouseup', _=> mouse.down = false);
+window.addEventListener('blur', ()=> mouse.down = false);
+
+const keys = {};
+window.addEventListener('keydown', e=> keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e=> keys[e.key.toLowerCase()] = false);
+
+// Game state
+let player, bullets, enemies, score, running;
+
+function reset(){
+  player = {
+    x: W/2, y: H/2,
+    r: 18,
+    speed: 180, // px/s
+    hp: 100,
+    fireRate: 0.22, // seconds between shots
+    fireTimer: 0
+  };
+  bullets = [];
+  enemies = [];
+  score = 0;
+  spawnWave(4);
+  running = true;
+  uiHP.textContent = player.hp;
+  uiScore.textContent = score;
+}
+restartBtn.onclick = reset;
+
+// bullets and enemies constructors
+function spawnBullet(x,y, vx,vy, owner='player'){
+  bullets.push({x,y,vx,vy,r:4,owner,life:2.5});
+}
+
+function spawnEnemy(x,y, type='basic'){
+  const e = {
+    x,y, r:16,
+    speed: 70 + Math.random()*40,
+    hp: type==='basic'? 25 : 50,
+    dmg: 12,
+    color: type==='basic' ? '#f55' : '#ff8',
+    targetTimer: Math.random()*1.4
+  };
+  enemies.push(e);
+}
+
+// spawn some enemies around edges
+function spawnWave(n){
+  for(let i=0;i<n;i++){
+    const side = Math.floor(Math.random()*4);
+    let x,y;
+    if(side===0){ x = -30; y = Math.random()*H; }
+    if(side===1){ x = W+30; y = Math.random()*H; }
+    if(side===2){ x = Math.random()*W; y = -30; }
+    if(side===3){ x = Math.random()*W; y = H+30; }
+    spawnEnemy(x,y);
+  }
+}
+
+// helpers
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+function length(x,y){ return Math.hypot(x,y); }
+
+// Main update loop
+function update(timestamp){
+  if(!last) last = timestamp;
+  dt = (timestamp - last)/1000; last = timestamp;
+  if(!running) { drawPaused(); requestAnimationFrame(update); return; }
+
+  // player movement
+  let dx = 0, dy = 0;
+  if(keys['w'] || keys['arrowup']) dy -= 1;
+  if(keys['s'] || keys['arrowdown']) dy += 1;
+  if(keys['a'] || keys['arrowleft']) dx -= 1;
+  if(keys['d'] || keys['arrowright']) dx += 1;
+  if(dx || dy){
+    const mag = Math.hypot(dx,dy);
+    dx /= mag; dy /= mag;
+    player.x += dx * player.speed * dt;
+    player.y += dy * player.speed * dt;
+    player.x = clamp(player.x, player.r, W-player.r);
+    player.y = clamp(player.y, player.r, H-player.r);
+  }
+
+  // shooting
+  player.fireTimer -= dt;
+  if(mouse.down && player.fireTimer <= 0){
+    const ang = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+    const sp = 360;
+    const vx = Math.cos(ang) * sp;
+    const vy = Math.sin(ang) * sp;
+    spawnBullet(player.x + Math.cos(ang)*(player.r+8), player.y + Math.sin(ang)*(player.r+8), vx, vy);
+    player.fireTimer = player.fireRate;
+  }
+
+  // update bullets
+  for(let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.life -= dt;
+    if(b.life <= 0 || b.x < -50 || b.x > W+50 || b.y < -50 || b.y > H+50){
+      bullets.splice(i,1);
+    }
+  }
+
+  // enemies AI: move toward player, simple shooting occasionally
+  enemies.forEach((e, ei)=>{
+    const vx = player.x - e.x;
+    const vy = player.y - e.y;
+    const dist = Math.hypot(vx,vy);
+    if(dist > 1){
+      e.x += (vx/dist) * e.speed * dt;
+      e.y += (vy/dist) * e.speed * dt;
+    }
+    // simple attack if close
+    e.targetTimer -= dt;
+    if(e.targetTimer <= 0){
+      // melee: if very close, damage player
+      if(dist < e.r + player.r + 6){
+        player.hp -= e.dmg;
+        uiHP.textContent = Math.max(0, Math.round(player.hp));
+        if(player.hp <= 0){ running = false; }
+      } else {
+        // ranged enemy shoots a slow bullet (optional)
+        const ang = Math.atan2(player.y - e.y, player.x - e.x);
+        const sp = 180;
+        spawnBullet(e.x + Math.cos(ang)*(e.r+8), e.y + Math.sin(ang)*(e.r+8), Math.cos(ang)*sp, Math.sin(ang)*sp, 'enemy');
+      }
+      e.targetTimer = 0.8 + Math.random()*1.6;
+    }
+  });
+
+  // collisions: bullets -> enemies / player
+  for(let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    if(b.owner === 'player'){
+      for(let j=enemies.length-1;j>=0;j--){
+        const e = enemies[j];
+        const d = Math.hypot(b.x-e.x, b.y-e.y);
+        if(d < b.r + e.r){
+          e.hp -= 18;
+          bullets.splice(i,1);
+          if(e.hp <= 0){
+            enemies.splice(j,1);
+            score += 10;
+            uiScore.textContent = score;
+            // spawn a new enemy slowly
+            if(Math.random() < 0.6) spawnEnemy(Math.random()<0.5?-30:W+30, Math.random()*H);
+            else spawnEnemy(Math.random()*W, Math.random()<0.5?-30:H+30);
+          }
+          break;
+        }
+      }
+    } else {
+      // enemy bullet hits player
+      const d = Math.hypot(b.x - player.x, b.y - player.y);
+      if(d < b.r + player.r){
+        player.hp -= 8;
+        uiHP.textContent = Math.max(0, Math.round(player.hp));
+        bullets.splice(i,1);
+        if(player.hp <= 0) running = false;
+      }
+    }
+  }
+
+  // simple enemy collision with each other to avoid stacking
+  for(let i=0;i<enemies.length;i++){
+    for(let j=i+1;j<enemies.length;j++){
+      const a = enemies[i], b = enemies[j];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const dist = Math.hypot(dx,dy);
+      if(dist < a.r + b.r && dist>0){
+        const overlap = (a.r + b.r - dist)/2;
+        const nx = dx/dist, ny = dy/dist;
+        a.x -= nx*overlap;
+        a.y -= ny*overlap;
+        b.x += nx*overlap;
+        b.y += ny*overlap;
+      }
+    }
+  }
+
+  // occasionally add enemies to increase challenge
+  if(Math.random() < dt * 0.4 && enemies.length < 10) spawnEnemy(Math.random()<0.5?-30:W+30, Math.random()*H);
+
+  draw();
+  requestAnimationFrame(update);
+}
+
+// drawing
+function draw(){
+  ctx.clearRect(0,0,W,H);
+
+  // background grid / ground
+  ctx.save();
+  ctx.fillStyle = '#07151f';
+  ctx.fillRect(0,0,W,H);
+  // subtle grid lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.02)';
+  ctx.lineWidth = 1;
+  for(let x=0;x<W;x+=48){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+  for(let y=0;y<H;y+=48){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+  ctx.restore();
+
+  // draw bullets
+  bullets.forEach(b=>{
+    ctx.beginPath();
+    ctx.fillStyle = (b.owner==='player')? '#ffd97a' : '#ff9f9f';
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI*2);
+    ctx.fill();
+  });
+
+  // enemies
+  enemies.forEach(e=>{
+    ctx.beginPath();
+    ctx.fillStyle = e.color;
+    ctx.arc(e.x, e.y, e.r, 0, Math.PI*2);
+    ctx.fill();
+    // hp bar
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(e.x - e.r, e.y - e.r - 8, e.r*2, 5);
+    ctx.fillStyle = '#44ff88';
+    ctx.fillRect(e.x - e.r, e.y - e.r - 8, (e.hp / 50) * e.r*2, 5);
+  });
+
+  // player (draw with direction)
+  // aim angle
+  const ang = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.rotate(ang);
+  // shadow
+  ctx.beginPath();
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.ellipse(0, player.r+6, player.r*0.9, player.r*0.45, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // body
+  ctx.beginPath();
+  ctx.fillStyle = '#66ccff';
+  ctx.arc(0,0,player.r,0,Math.PI*2);
+  ctx.fill();
+
+  // barrel (gun)
+  ctx.fillStyle = '#0b1220';
+  ctx.fillRect(player.r-2, -6, 30, 12);
+  ctx.fillStyle = '#88e0ff';
+  ctx.fillRect(player.r-2, -4, 24, 8);
+  ctx.restore();
+
+  // HUD crosshair
+  ctx.beginPath();
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = 1;
+  ctx.moveTo(mouse.x-10, mouse.y); ctx.lineTo(mouse.x+10, mouse.y);
+  ctx.moveTo(mouse.x, mouse.y-10); ctx.lineTo(mouse.x, mouse.y+10);
+  ctx.stroke();
+
+  // bottom-left mini status
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(10, H-54, 220, 44);
+  ctx.fillStyle = '#fff';
+  ctx.font = '14px Arial';
+  ctx.fillText('Sağlık: ' + Math.max(0, Math.round(player.hp)), 20, H-30);
+  ctx.fillText('Düşmanlar: ' + enemies.length, 20, H-12);
+}
+
+// paused overlay
+function drawPaused(){
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = '#fff';
+  ctx.font = '28px Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText(running ? '' : 'OYUN BİTTİ — Yeniden başlat', W/2, H/2 - 10);
+  ctx.font = '14px Arial';
+  ctx.fillText('Yeniden başlat butonuna bas', W/2, H/2 + 18);
+  ctx.textAlign = 'start';
+}
+
+// start
+reset();
+requestAnimationFrame(update);
+
+</script>
+</body>
+</html>
